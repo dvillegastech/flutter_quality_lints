@@ -169,4 +169,16 @@ class Holder {
 }
 ''');
   }
+
+  Future<void> test_reportsNotifiersFromTheListenPackage() async {
+    final state = pageState('''
+  final [!_cart!] = CartNotifier();
+$emptyBuild''');
+    await expectLints('''
+import 'package:listen/listen.dart' as listen;
+
+$state
+class CartNotifier extends listen.ChangeNotifier {}
+''');
+  }
 }

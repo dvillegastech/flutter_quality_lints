@@ -12,6 +12,12 @@ import 'package:analyzer_testing/analysis_rule/analysis_rule.dart';
 abstract class FlutterRuleTest extends AnalysisRuleTest {
   @override
   void setUp() {
+    // Since Flutter 3.50, ChangeNotifier lives in `package:listen`.
+    newPackage('listen').addFile('lib/listen.dart', '''
+class ChangeNotifier {
+  void dispose() {}
+}
+''');
     newPackage('flutter')
       ..addFile('lib/foundation.dart', _foundation)
       ..addFile('lib/widgets.dart', _widgets)

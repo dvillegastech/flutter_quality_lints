@@ -21,10 +21,10 @@ extra daemon).
 
 ## Requirements
 
-Dart 3.10 or later (Flutter 3.38, the first release with analyzer plugins).
+Dart 3.11 or later (Flutter 3.41).
 
 Developed with Flutter 3.47.7 (Dart 3.13.5). The test suite also passes
-against the oldest supported `analyzer` (13.0), and CI runs it on Dart 3.10.
+against the oldest supported `analyzer` (13.0), and CI runs it on Dart 3.11.
 
 ## Quick start
 

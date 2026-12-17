@@ -14,7 +14,7 @@ from 0.9.x" in the README.
 
 - The package is now an analyzer plugin built with `analysis_server_plugin`
   instead of `custom_lint`. It is enabled in the top-level `plugins:` section
-  of `analysis_options.yaml` and requires Dart 3.10 (Flutter 3.38) or later.
+  of `analysis_options.yaml` and requires Dart 3.11 (Flutter 3.41) or later.
 - The package no longer depends on the Flutter SDK.
 - The public Dart API is now the rule catalog (`allRules`, `allRuleDocs`,
   `ruleDocFor`, `Preset`, `RuleDoc`). `FlutterQualityLints` and `LintRule`
@@ -61,7 +61,7 @@ from 0.9.x" in the README.
 - `package:flutter_quality_lints/official_lints.yaml`: optional include with
   the official lints that replace removed rules.
 - A test suite that runs every rule and quick fix against real resolved code,
-  and CI on the oldest supported and the current Dart SDK.
+  and CI on the oldest supported (3.11) and the current Dart SDK.
 
 ### Rewritten
 
