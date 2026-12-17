@@ -1,0 +1,22 @@
+name: quality_playground
+description: A small shop app with deliberate quality problems, to try flutter_quality_lints.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  # In your own app: flutter_quality_lints: ^1.0.0
+  flutter_quality_lints:
+    path: ..
+
+flutter:
+  uses-material-design: true

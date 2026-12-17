@@ -1,131 +1,162 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
+import 'package:path/path.dart' as p;
 
-import 'base_lint_rule.dart';
+import '../config.dart';
+import '../rule_doc.dart';
 
-/// A lint rule that enforces proper layer dependencies in clean architecture
-class EnforceLayerDependencies extends LintRule {
-  const EnforceLayerDependencies();
+/// The layers of a clean architecture project, recognized by folder name.
+enum ArchitectureLayer {
+  presentation,
+  domain,
+  data;
 
-  @override
-  String get ruleName => 'enforce_layer_dependencies';
+  /// The folder names that identify the layer according to [config].
+  Set<String> folders(QualityConfig config) => switch (this) {
+    presentation => config.presentationFolders,
+    domain => config.domainFolders,
+    data => config.dataFolders,
+  };
 
-  @override
-  String get message => 'Layer dependency violation detected. Check clean architecture rules.';
+  /// The layers this layer must not import.
+  Set<ArchitectureLayer> get forbidden => switch (this) {
+    domain => {data, presentation},
+    data => {presentation},
+    presentation => {},
+  };
 
-  @override
-  String get description => 'Enforces proper layer dependencies in clean architecture: UI -> Domain <- Data, preventing circular dependencies.';
-
-  @override
-  bool shouldReport(AstNode node) {
-    if (node is ImportDirective) {
-      return _violatesLayerDependencies(node);
-    }
-    return false;
-  }
-
-  bool _violatesLayerDependencies(ImportDirective importDirective) {
-    final importPath = importDirective.uri.stringValue;
-    if (importPath == null) return false;
-    
-    // Get the current file's layer from compilation unit
-    final compilationUnit = _getCompilationUnit(importDirective);
-    if (compilationUnit == null) return false;
-    
-    final currentFilePath = _getCurrentFilePath(compilationUnit);
-    final currentLayer = _getLayerFromPath(currentFilePath);
-    if (currentLayer == null) return false;
-    
-    // Get the imported file's layer
-    final importedLayer = _getLayerFromPath(importPath);
-    if (importedLayer == null) return false;
-    
-    // Check if this import violates layer dependencies
-    return _isViolation(currentLayer, importedLayer);
-  }
-
-  CompilationUnit? _getCompilationUnit(AstNode node) {
-    AstNode? current = node;
-    while (current != null) {
-      if (current is CompilationUnit) {
-        return current;
+  /// The layer of the file at [path], taken from the first folder under
+  /// `lib/` that is named after a layer.
+  static ArchitectureLayer? ofPath(
+    String path, [
+    QualityConfig config = QualityConfig.defaults,
+  ]) {
+    final segments = path.replaceAll(r'\', '/').split('/');
+    final libIndex = segments.lastIndexOf('lib');
+    for (final segment in segments.skip(libIndex + 1)) {
+      for (final layer in values) {
+        if (layer.folders(config).contains(segment)) return layer;
       }
-      current = current.parent;
     }
     return null;
-  }
-
-  String _getCurrentFilePath(CompilationUnit compilationUnit) {
-    // Try to get file path from the compilation unit
-    // This is a simplified approach - in a real implementation,
-    // you might need to access the analysis session or resolver
-    return compilationUnit.toString();
-  }
-
-  LayerType? _getLayerFromPath(String path) {
-    final lowerPath = path.toLowerCase();
-    
-    // UI/Presentation Layer
-    if (lowerPath.contains('/presentation/') || 
-        lowerPath.contains('/ui/') ||
-        lowerPath.contains('/pages/') ||
-        lowerPath.contains('/screens/') ||
-        lowerPath.contains('/widgets/')) {
-      return LayerType.presentation;
-    }
-    
-    // Domain Layer
-    if (lowerPath.contains('/domain/') ||
-        lowerPath.contains('/entities/') ||
-        lowerPath.contains('/usecases/') ||
-        lowerPath.contains('/repositories/')) {
-      return LayerType.domain;
-    }
-    
-    // Data Layer
-    if (lowerPath.contains('/data/') ||
-        lowerPath.contains('/datasources/') ||
-        lowerPath.contains('/models/') ||
-        lowerPath.contains('/repositories/') && lowerPath.contains('impl')) {
-      return LayerType.data;
-    }
-    
-    // Infrastructure Layer
-    if (lowerPath.contains('/infrastructure/') ||
-        lowerPath.contains('/external/') ||
-        lowerPath.contains('/services/')) {
-      return LayerType.infrastructure;
-    }
-    
-    return null;
-  }
-
-  bool _isViolation(LayerType currentLayer, LayerType importedLayer) {
-    switch (currentLayer) {
-      case LayerType.domain:
-        // Domain layer should not depend on presentation, data, or infrastructure
-        return importedLayer == LayerType.presentation ||
-               importedLayer == LayerType.data ||
-               importedLayer == LayerType.infrastructure;
-               
-      case LayerType.presentation:
-        // Presentation layer should not depend on data or infrastructure
-        return importedLayer == LayerType.data ||
-               importedLayer == LayerType.infrastructure;
-               
-      case LayerType.data:
-        // Data layer should not depend on presentation
-        return importedLayer == LayerType.presentation;
-        
-      case LayerType.infrastructure:
-        // Infrastructure layer should not depend on presentation
-        return importedLayer == LayerType.presentation;
-    }
   }
 }
 
-enum LayerType {
-  presentation,
-  domain,
-  data,
-  infrastructure,
-} 
+/// Reports imports that point from an inner layer to an outer one.
+class EnforceLayerDependencies extends AnalysisRule {
+  EnforceLayerDependencies() : super(name: doc.name, description: doc.summary);
+
+  static const LintCode code = LintCode(
+    'enforce_layer_dependencies',
+    'The {0} layer must not depend on the {1} layer.',
+    correctionMessage:
+        'Try depending on an abstraction declared in the {0} layer instead.',
+  );
+
+  static const RuleDoc doc = RuleDoc(
+    name: 'enforce_layer_dependencies',
+    category: RuleCategory.architecture,
+    summary:
+        'Reports imports that break the clean architecture dependency rule: '
+        'domain must not import data or presentation, and data must not '
+        'import presentation.',
+    rationale:
+        'The domain layer holds the business rules and has to stay '
+        'independent of frameworks, databases and UI so it can be tested '
+        'and reused. Once it imports a DTO or a widget, every change in '
+        'those outer layers ripples inward. Layers are recognized by folder '
+        'name: `domain`, `data`/`infrastructure` and `presentation`/`ui` by '
+        'default (configurable), anywhere under `lib/`, so layer-first and '
+        'feature-first layouts both work.',
+    bad: '''
+// lib/features/auth/domain/usecases/sign_in.dart
+import '../../data/datasources/auth_api.dart';
+
+class SignIn {
+  SignIn(this._api);
+  final AuthApi _api;
+}''',
+    good: '''
+// lib/features/auth/domain/usecases/sign_in.dart
+import '../repositories/auth_repository.dart';
+
+class SignIn {
+  SignIn(this._repository);
+  final AuthRepository _repository; // implemented in the data layer
+}''',
+    howToFix:
+        'If nothing from the import is actually used, delete the import. '
+        'Otherwise do not just move the imported file. Invert the '
+        'dependency: declare '
+        'an abstract interface (repository, gateway) in the domain layer '
+        'that exposes what the code needs using domain entities, make the '
+        'data-layer class implement it, and inject the implementation from '
+        'the composition root. If the import is for a DTO/model type, map '
+        'it to a domain entity inside the data layer and use the entity '
+        'here.',
+  );
+
+  @override
+  LintCode get diagnosticCode => code;
+
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    registry.addImportDirective(
+      this,
+      _Visitor(this, context, QualityConfig.of(context)),
+    );
+  }
+}
+
+class _Visitor extends SimpleAstVisitor<void> {
+  _Visitor(this.rule, this.context, this.config);
+
+  final AnalysisRule rule;
+  final RuleContext context;
+  final QualityConfig config;
+
+  @override
+  void visitImportDirective(ImportDirective node) {
+    final unit = context.currentUnit ?? context.definingUnit;
+    final currentPath = unit.file.path;
+    final currentLayer = ArchitectureLayer.ofPath(currentPath, config);
+    if (currentLayer == null || currentLayer.forbidden.isEmpty) return;
+
+    final importedPath = _importedPath(node, currentPath);
+    if (importedPath == null) return;
+    final importedLayer = ArchitectureLayer.ofPath(importedPath, config);
+    if (importedLayer == null) return;
+    if (!currentLayer.forbidden.contains(importedLayer)) return;
+
+    rule.reportAtNode(
+      node.uri,
+      arguments: [currentLayer.name, importedLayer.name],
+    );
+  }
+
+  /// The path of the imported library when it belongs to the package under
+  /// analysis, or `null` for SDK and third-party imports.
+  String? _importedPath(ImportDirective node, String currentPath) {
+    final uri = Uri.tryParse(node.uri.stringValue ?? '');
+    if (uri == null) return null;
+
+    if (!uri.hasScheme) {
+      final posix = p.Context(style: p.Style.posix);
+      final directory = posix.dirname(currentPath.replaceAll(r'\', '/'));
+      return posix.normalize(posix.join(directory, uri.path));
+    }
+
+    if (uri.scheme != 'package' || uri.pathSegments.isEmpty) return null;
+    final libraryUri = context.libraryElement?.uri;
+    if (libraryUri == null || libraryUri.scheme != 'package') return null;
+    if (libraryUri.pathSegments.first != uri.pathSegments.first) return null;
+    return 'lib/${uri.pathSegments.skip(1).join('/')}';
+  }
+}

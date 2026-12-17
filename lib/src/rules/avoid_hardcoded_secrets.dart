@@ -1,156 +1,156 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
 
-import 'base_lint_rule.dart';
+import '../rule_doc.dart';
 
-/// A lint rule that detects hardcoded secrets like API keys and passwords
-class AvoidHardcodedSecrets extends LintRule {
-  const AvoidHardcodedSecrets();
+/// Reports credentials written directly in the source code.
+class AvoidHardcodedSecrets extends AnalysisRule {
+  AvoidHardcodedSecrets() : super(name: doc.name, description: doc.summary);
+
+  static const LintCode code = LintCode(
+    'avoid_hardcoded_secrets',
+    'This string looks like a hardcoded {0}.',
+    correctionMessage:
+        'Try loading it at runtime from secure storage, your backend, or a '
+        "'--dart-define' value that is not committed.",
+    severity: DiagnosticSeverity.WARNING,
+  );
+
+  static const RuleDoc doc = RuleDoc(
+    name: 'avoid_hardcoded_secrets',
+    category: RuleCategory.security,
+    enabledByDefault: true,
+    summary:
+        'Reports string literals that look like API keys, tokens, private '
+        'keys or passwords.',
+    rationale:
+        'Anything compiled into a Flutter app can be extracted from the '
+        'binary, and anything committed stays in the git history. A leaked '
+        'key has to be rotated. The rule matches well-known credential '
+        'formats (AWS, Google, Stripe, GitHub, Slack, OpenAI/Anthropic, JWT, '
+        'PEM private keys) and secret-looking values assigned to names such '
+        'as `apiKey`, `password` or `token`.',
+    bad: '''
+const apiKey = 'a8f3k2m9x7q4w1z6b5n0';
+
+final client = ApiClient(token: 'q7Lm2Zx9Kp4Vt8Rw');''',
+    good: '''
+const apiKey = String.fromEnvironment('API_KEY');
+
+final client = ApiClient(token: await secureStorage.read(key: 'token'));''',
+    howToFix:
+        'Never move the literal to another Dart file or split it into '
+        'pieces: that hides the finding without removing the leak. Replace '
+        'the literal with a runtime source: `String.fromEnvironment(\'NAME\')` '
+        'fed by `--dart-define-from-file` (with the file git-ignored) for '
+        'build-time configuration, `flutter_secure_storage` for user '
+        'tokens, or a call to your own backend for third-party secret keys. '
+        'Tell the developer that the exposed value must be rotated; removing '
+        'it from the code does not un-leak it. If the value is a public '
+        'identifier or a test fixture, suppress the finding with '
+        '`// ignore: flutter_quality_lints/avoid_hardcoded_secrets` and a '
+        'comment explaining why.',
+  );
 
   @override
-  String get ruleName => 'avoid_hardcoded_secrets';
+  LintCode get diagnosticCode => code;
 
   @override
-  String get message => 'Potential hardcoded secret detected. Use environment variables or secure storage.';
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    if (context.isInTestDirectory) return;
+    registry.addSimpleStringLiteral(this, _Visitor(this));
+  }
+}
+
+class _Visitor extends SimpleAstVisitor<void> {
+  _Visitor(this.rule);
+
+  /// Credential formats that are recognizable on their own.
+  static final _knownFormats = <String, RegExp>{
+    'AWS access key': RegExp(r'\b(AKIA|ASIA)[0-9A-Z]{16}\b'),
+    'Google API key': RegExp(r'\bAIza[0-9A-Za-z_\-]{35}\b'),
+    'Stripe secret key': RegExp(r'\b[sr]k_(live|test)_[0-9a-zA-Z]{16,}'),
+    'GitHub token': RegExp(
+      r'\bgh[pousr]_[A-Za-z0-9]{36,}|\bgithub_pat_[A-Za-z0-9_]{22,}',
+    ),
+    'Slack token': RegExp(r'\bxox[baprs]-[A-Za-z0-9-]{10,}'),
+    'API secret key': RegExp(r'\bsk-[A-Za-z0-9_\-]{20,}'),
+    'private key': RegExp(r'-----BEGIN [A-Z ]*PRIVATE KEY-----'),
+    'JSON Web Token': RegExp(
+      r'^eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}$',
+    ),
+  };
+
+  /// Names that usually hold a credential.
+  static final _secretName = RegExp(
+    r'(api[_-]?key|secret|passw(or)?d|passphrase|token|private[_-]?key|'
+    r'access[_-]?key|auth[_-]?key|credential)',
+    caseSensitive: false,
+  );
+
+  /// Values that are obviously placeholders.
+  static final _placeholder = RegExp(
+    r'(your|example|sample|dummy|changeme|change_me|placeholder|todo|xxxx|'
+    r'<|>|\{|\})',
+    caseSensitive: false,
+  );
+
+  final AnalysisRule rule;
 
   @override
-  String get description => 'Detects potential hardcoded secrets such as API keys, passwords, tokens, and other sensitive information that should be stored securely.';
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    final value = node.value;
+    if (value.length < 8) return;
 
-  @override
-  bool shouldReport(AstNode node) {
-    if (node is SimpleStringLiteral) {
-      return _containsSensitiveData(node.value);
-    } else if (node is VariableDeclaration) {
-      return _isSecretVariable(node);
-    }
-    return false;
-  }
-
-  bool _containsSensitiveData(String value) {
-    // Skip very short strings or obviously safe values
-    if (value.length < 10 || _isSafeValue(value)) {
-      return false;
-    }
-    
-    // Check for patterns that suggest secrets
-    return _hasSecretPattern(value) || _hasEncodedSecret(value);
-  }
-
-  bool _isSafeValue(String value) {
-    const safeValues = {
-      'localhost', 'example.com', 'test', 'debug', 'development',
-      'production', 'staging', 'assets/', 'images/', 'fonts/',
-      'packages/', 'lib/', 'android', 'ios', 'web', 'macos', 'windows', 'linux'
-    };
-    
-    final lowerValue = value.toLowerCase();
-    return safeValues.any((safe) => lowerValue.contains(safe));
-  }
-
-  bool _hasSecretPattern(String value) {
-    // API Key patterns
-    if (_matchesApiKeyPattern(value)) return true;
-    
-    // JWT tokens
-    if (_matchesJwtPattern(value)) return true;
-    
-    // OAuth tokens
-    if (_matchesOAuthPattern(value)) return true;
-    
-    // Database connection strings
-    if (_matchesDatabasePattern(value)) return true;
-    
-    // Private keys
-    if (_matchesPrivateKeyPattern(value)) return true;
-    
-    return false;
-  }
-
-  bool _matchesApiKeyPattern(String value) {
-    // Common API key patterns
-    final apiKeyRegexes = [
-      RegExp(r'^[A-Za-z0-9]{32,}$'), // Generic long alphanumeric
-      RegExp(r'^sk_[a-z]+_[A-Za-z0-9]{24,}$'), // Stripe secret key
-      RegExp(r'^pk_[a-z]+_[A-Za-z0-9]{24,}$'), // Stripe public key
-      RegExp(r'^AIza[A-Za-z0-9_-]{35}$'), // Google API key
-      RegExp(r'^ya29\.[A-Za-z0-9_-]+$'), // Google OAuth2
-      RegExp(r'^[A-Fa-f0-9]{40}$'), // GitHub token
-      RegExp(r'^ghp_[A-Za-z0-9]{36}$'), // GitHub personal access token
-      RegExp(r'^xox[baprs]-[A-Za-z0-9-]+$'), // Slack token
-    ];
-    
-    return apiKeyRegexes.any((regex) => regex.hasMatch(value));
-  }
-
-  bool _matchesJwtPattern(String value) {
-    // JWT tokens have three base64 parts separated by dots
-    final parts = value.split('.');
-    if (parts.length != 3) return false;
-    
-    // Each part should be base64-like
-    final base64Pattern = RegExp(r'^[A-Za-z0-9_-]+$');
-    return parts.every((part) => part.isNotEmpty && base64Pattern.hasMatch(part));
-  }
-
-  bool _matchesOAuthPattern(String value) {
-    final oauthRegexes = [
-      RegExp(r'^[A-Za-z0-9]{32,128}$'), // Generic OAuth token
-      RegExp(r'^[0-9]+-[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$'), // Google OAuth client
-    ];
-    
-    return oauthRegexes.any((regex) => regex.hasMatch(value));
-  }
-
-  bool _matchesDatabasePattern(String value) {
-    final dbPatterns = [
-      RegExp(r'mongodb://.*:.*@'), // MongoDB with credentials
-      RegExp(r'mysql://.*:.*@'), // MySQL with credentials
-      RegExp(r'postgresql://.*:.*@'), // PostgreSQL with credentials
-      RegExp(r'redis://.*:.*@'), // Redis with credentials
-    ];
-    
-    return dbPatterns.any((pattern) => pattern.hasMatch(value));
-  }
-
-  bool _matchesPrivateKeyPattern(String value) {
-    return value.contains('-----BEGIN PRIVATE KEY-----') ||
-           value.contains('-----BEGIN RSA PRIVATE KEY-----') ||
-           value.contains('-----BEGIN EC PRIVATE KEY-----');
-  }
-
-  bool _hasEncodedSecret(String value) {
-    // Check for base64 encoded content that might be secrets
-    if (value.length < 40) return false;
-    
-    final base64Pattern = RegExp(r'^[A-Za-z0-9+/]+=*$');
-    if (base64Pattern.hasMatch(value)) {
-      // Additional checks for base64 secrets
-      return value.length >= 40 && value.length % 4 == 0;
-    }
-    
-    // Check for hex encoded secrets
-    final hexPattern = RegExp(r'^[A-Fa-f0-9]+$');
-    return hexPattern.hasMatch(value) && value.length >= 32;
-  }
-
-  bool _isSecretVariable(VariableDeclaration variable) {
-    final variableName = variable.name.lexeme.toLowerCase();
-    
-    // Suspicious variable names
-    const secretNames = {
-      'apikey', 'api_key', 'secret', 'password', 'pwd', 'pass',
-      'token', 'auth', 'credential', 'private_key', 'privatekey',
-      'client_secret', 'clientsecret', 'access_token', 'accesstoken',
-      'refresh_token', 'refreshtoken', 'bearer_token', 'bearertoken'
-    };
-    
-    if (secretNames.contains(variableName)) {
-      // Check if the initializer is a string literal
-      final initializer = variable.initializer;
-      if (initializer is SimpleStringLiteral) {
-        return _containsSensitiveData(initializer.value);
+    for (final MapEntry(key: kind, value: pattern) in _knownFormats.entries) {
+      if (pattern.hasMatch(value)) {
+        rule.reportAtNode(node, arguments: [kind]);
+        return;
       }
     }
-    
-    return false;
+
+    final name = _assignedName(node);
+    if (name == null || !_secretName.hasMatch(name)) return;
+    if (!_looksLikeSecretValue(value)) return;
+
+    rule.reportAtNode(node, arguments: ["secret (assigned to '$name')"]);
   }
-} 
+
+  /// The name of the variable, named argument or map key [node] is assigned
+  /// to.
+  String? _assignedName(SimpleStringLiteral node) {
+    final parent = node.parent;
+    if (parent is VariableDeclaration && parent.initializer == node) {
+      return parent.name.lexeme;
+    }
+    if (parent is NamedArgument) return parent.name.lexeme;
+    if (parent is AssignmentExpression && parent.rightHandSide == node) {
+      final target = parent.leftHandSide;
+      if (target is SimpleIdentifier) return target.name;
+      if (target is PropertyAccess) return target.propertyName.name;
+      if (target is PrefixedIdentifier) return target.identifier.name;
+    }
+    if (parent is MapLiteralEntry && parent.value == node) {
+      final key = parent.key;
+      if (key is SimpleStringLiteral) return key.value;
+    }
+    return null;
+  }
+
+  /// Whether [value] has the shape of a generated credential rather than of a
+  /// label, storage key or URL.
+  bool _looksLikeSecretValue(String value) {
+    if (value.contains(RegExp(r'\s'))) return false;
+    if (value.contains('://') || value.startsWith('/')) return false;
+    if (_placeholder.hasMatch(value)) return false;
+    return value.contains(RegExp('[0-9]')) &&
+        value.contains(RegExp('[A-Za-z]'));
+  }
+}

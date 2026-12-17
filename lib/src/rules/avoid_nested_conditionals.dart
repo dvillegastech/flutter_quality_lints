@@ -1,43 +1,102 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
 
-import 'base_lint_rule.dart';
+import '../config.dart';
+import '../rule_doc.dart';
 
-/// A lint rule that discourages deeply nested conditional statements
-class AvoidNestedConditionals extends LintRule {
-  const AvoidNestedConditionals();
+/// Reports `if` statements nested too deeply.
+class AvoidNestedConditionals extends AnalysisRule {
+  AvoidNestedConditionals() : super(name: doc.name, description: doc.summary);
 
-  @override
-  String get ruleName => 'avoid_nested_conditionals';
+  static const LintCode code = LintCode(
+    'avoid_nested_conditionals',
+    "This 'if' is nested {0} levels deep, which is more than the allowed {1}.",
+    correctionMessage:
+        'Try using guard clauses, combining conditions or extracting a '
+        'function.',
+  );
 
-  @override
-  String get message => 'Avoid deeply nested conditional statements. Consider using early returns or extracting methods.';
-
-  @override
-  String get description => 'Discourages deeply nested if statements and conditional expressions to improve code readability.';
-
-  @override
-  bool shouldReport(AstNode node) {
-    if (node is IfStatement) {
-      return _getNestedLevel(node) > 3;
+  static const RuleDoc doc = RuleDoc(
+    name: 'avoid_nested_conditionals',
+    category: RuleCategory.maintainability,
+    summary:
+        'Reports if statements nested more than 3 levels deep (else-if '
+        'chains count as one level). The limit is configurable.',
+    rationale:
+        'Each nesting level is one more condition the reader must keep in '
+        'mind. Deeply nested branches hide the main path of the function '
+        'and are where untested combinations live.',
+    bad: '''
+if (user != null) {
+  if (user.isActive) {
+    if (cart.isNotEmpty) {
+      if (payment.isValid) {
+        submit();
+      }
     }
-    return false;
+  }
+}''',
+    good: '''
+if (user == null || !user.isActive) return;
+if (cart.isEmpty || !payment.isValid) return;
+submit();''',
+    howToFix:
+        'Turn the outer conditions into guard clauses that return (or '
+        '`continue` in a loop) early, merge conditions that have no code '
+        'between them with `&&`, or extract the inner block into a function '
+        'with a descriptive name. Use `switch` with patterns when the '
+        'nesting is destructuring a value. Keep the exact same behavior for '
+        'every combination, including existing `else` branches.',
+  );
+
+  @override
+  LintCode get diagnosticCode => code;
+
+  @override
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    registry.addIfStatement(this, _Visitor(this, QualityConfig.of(context)));
+  }
+}
+
+class _Visitor extends SimpleAstVisitor<void> {
+  _Visitor(this.rule, this.config);
+
+  final AnalysisRule rule;
+  final QualityConfig config;
+
+  @override
+  void visitIfStatement(IfStatement node) {
+    // Report only the statement that crosses the limit, not everything
+    // nested inside it.
+    final depth = _depthOf(node);
+    if (depth != config.maxNestingDepth + 1) return;
+    rule.reportAtToken(
+      node.ifKeyword,
+      arguments: [depth, config.maxNestingDepth],
+    );
   }
 
-  int _getNestedLevel(IfStatement ifStatement, [int level = 1]) {
-    int maxLevel = level;
-    
-    // Check then statement
-    if (ifStatement.thenStatement is IfStatement) {
-      final thenLevel = _getNestedLevel(ifStatement.thenStatement as IfStatement, level + 1);
-      if (thenLevel > maxLevel) maxLevel = thenLevel;
+  int _depthOf(IfStatement node) {
+    var depth = 1;
+    AstNode child = node;
+    for (
+      AstNode? parent = node.parent;
+      parent != null && parent is! FunctionBody;
+      parent = parent.parent
+    ) {
+      if (parent is IfStatement) {
+        final isElseIf = child is IfStatement && parent.elseStatement == child;
+        if (!isElseIf) depth++;
+      }
+      child = parent;
     }
-    
-    // Check else statement
-    if (ifStatement.elseStatement is IfStatement) {
-      final elseLevel = _getNestedLevel(ifStatement.elseStatement as IfStatement, level + 1);
-      if (elseLevel > maxLevel) maxLevel = elseLevel;
-    }
-    
-    return maxLevel;
+    return depth;
   }
-} 
+}

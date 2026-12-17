@@ -1,65 +1,84 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
 
-import 'base_lint_rule.dart';
+import '../rule_doc.dart';
+import '../utils/flutter_types.dart';
 
-/// A lint rule that encourages having only one widget class per file
-class PreferSingleWidgetPerFile extends LintRule {
-  const PreferSingleWidgetPerFile();
+/// Reports files that declare more than one public widget.
+class PreferSingleWidgetPerFile extends AnalysisRule {
+  PreferSingleWidgetPerFile() : super(name: doc.name, description: doc.summary);
+
+  static const LintCode code = LintCode(
+    'prefer_single_widget_per_file',
+    "'{0}' is the second public widget declared in this file.",
+    correctionMessage:
+        'Try moving it to its own file, or making it private if it is only '
+        'used here.',
+  );
+
+  static const RuleDoc doc = RuleDoc(
+    name: 'prefer_single_widget_per_file',
+    category: RuleCategory.maintainability,
+    summary:
+        'Reports the second and following public widget classes declared '
+        'in one file. Private widgets are allowed.',
+    rationale:
+        'A file with several public widgets is hard to find by name, grows '
+        'without bound and couples unrelated widgets through shared '
+        'imports. Private helper widgets (`_Header`) are fine: they are an '
+        'implementation detail of the public one.',
+    bad: '''
+// profile_page.dart
+class ProfilePage extends StatelessWidget { /* ... */ }
+
+class ProfileAvatar extends StatelessWidget { /* ... */ }''',
+    good: '''
+// profile_page.dart
+class ProfilePage extends StatelessWidget { /* ... */ }
+
+// profile_avatar.dart
+class ProfileAvatar extends StatelessWidget { /* ... */ }''',
+    howToFix:
+        'If the widget is used from other files, move the class (and its '
+        'State class, if any) to a new file named after it in snake_case in '
+        'the same folder, add the imports it needs, and import the new file '
+        'where the widget is used. If it is only used in this file, make it '
+        'private by prefixing the name with an underscore. If it is not '
+        'used anywhere, move it to its own file as well and tell the '
+        'developer it looks unused; do not delete it.',
+  );
 
   @override
-  String get ruleName => 'prefer_single_widget_per_file';
+  LintCode get diagnosticCode => code;
 
   @override
-  String get message => 'Prefer having only one widget class per file for better organization.';
-
-  @override
-  String get description => 'Encourages organizing code by having a single widget class per file to improve maintainability.';
-
-  @override
-  bool shouldReport(AstNode node) {
-    if (node is CompilationUnit) {
-      final widgetClasses = <ClassDeclaration>[];
-      
-      for (final declaration in node.declarations) {
-        if (declaration is ClassDeclaration && _isWidgetClass(declaration)) {
-          widgetClasses.add(declaration);
-        }
-      }
-      
-      return widgetClasses.length > 1;
-    }
-    return false;
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    registry.addCompilationUnit(this, _Visitor(this));
   }
+}
 
-  bool _isWidgetClass(ClassDeclaration classDeclaration) {
-    final extendsClause = classDeclaration.extendsClause;
-    if (extendsClause != null) {
-      final superclass = extendsClause.superclass.name2.toString();
-      return _isFlutterWidget(superclass);
-    }
-    
-    final implementsClause = classDeclaration.implementsClause;
-    if (implementsClause != null) {
-      for (final interface in implementsClause.interfaces) {
-        if (_isFlutterWidget(interface.name2.toString())) {
-          return true;
-        }
-      }
-    }
-    
-    return false;
-  }
+class _Visitor extends SimpleAstVisitor<void> {
+  _Visitor(this.rule);
 
-  bool _isFlutterWidget(String className) {
-    const widgetTypes = {
-      'StatelessWidget',
-      'StatefulWidget',
-      'InheritedWidget',
-      'RenderObjectWidget',
-      'ProxyWidget',
-      'Widget',
-    };
-    
-    return widgetTypes.contains(className);
+  final AnalysisRule rule;
+
+  @override
+  void visitCompilationUnit(CompilationUnit node) {
+    final publicWidgets = node.declarations
+        .whereType<ClassDeclaration>()
+        .where((declaration) => declaration.isFlutterWidget)
+        .map((declaration) => declaration.namePart.typeName)
+        .where((name) => !name.lexeme.startsWith('_'));
+
+    for (final name in publicWidgets.skip(1)) {
+      rule.reportAtToken(name, arguments: [name.lexeme]);
+    }
   }
-} 
+}
