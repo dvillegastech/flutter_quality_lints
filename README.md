@@ -1,425 +1,370 @@
 # Flutter Quality Lints
 
-<a href="https://coff.ee/dvillegas" target="_blank">
-  <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" width="150" />
-</a>
+Static analysis for Flutter apps that catches what the official lints don't:
+State lifecycle bugs, leaked controllers, hardcoded secrets, broken layer
+boundaries and accessibility gaps — and tells you, or your AI coding agent,
+exactly how to fix each one.
 
+- **22 rules** that run inside the Dart analysis server, so they show up live
+  in VS Code, Android Studio and IntelliJ and in `dart analyze`.
+- **IDE quick fixes** for the mechanical ones.
+- **A CLI** with a JSON report made for automation and CI, a baseline to
+  adopt it in an existing codebase and a mode that only looks at what changed.
+- **Configurable thresholds** in `analysis_options.yaml`.
+- **An agent skill** that teaches Claude Code, Codex, Cursor, Gemini CLI or any
+  other coding agent to find and fix the findings the right way.
 
-A comprehensive, enterprise-grade linting package for Flutter projects that ensures code quality, performance, security, and accessibility compliance.
+Built on the official [analyzer plugin system][plugins] (no `custom_lint`, no
+extra daemon).
 
-## Features
+[plugins]: https://pub.dev/packages/analysis_server_plugin
 
-### Core Quality Rules (7 rules)
-- **avoid_empty_catch_blocks** - Prevents silent error swallowing
-- **avoid_long_methods** - Enforces method length limits (default: 50 lines)
-- **avoid_magic_numbers** - Requires constants for hardcoded numbers
-- **avoid_nested_conditionals** - Limits conditional nesting depth
-- **prefer_early_return** - Encourages guard clauses
-- **prefer_single_widget_per_file** - Promotes better organization
-- **prefer_trailing_commas** - Ensures consistent formatting
+## Requirements
 
-### Flutter Performance Rules (4 rules)
-- **prefer_slivers_over_columns** - Optimizes scrolling performance for long lists
-- **avoid_widget_rebuilds** - Detects unnecessary widget rebuilds
-- **prefer_stateless_widgets** - Suggests StatelessWidget when appropriate
-- **avoid_build_context_across_async** - Prevents common async context errors
+Dart 3.10 or later (Flutter 3.38, the first release with analyzer plugins).
 
-### Architecture Rules (1 rule)
-- **enforce_layer_dependencies** - Validates clean architecture layer dependencies
+Developed with Flutter 3.47.7 (Dart 3.13.5). The test suite also passes
+against the oldest supported `analyzer` (13.0), and CI runs it on Dart 3.10.
 
-### Security Rules (1 rule)
-- **avoid_hardcoded_secrets** - Detects API keys, passwords, and other secrets
+## Quick start
 
-### Advanced CLI Tool
-- **Comprehensive Analysis** - Multi-dimensional code quality assessment
-- **Performance Profiling** - Widget tree optimization and memory leak detection
-- **Security Scanning** - Vulnerability assessment and secret detection
-- **Accessibility Compliance** - WCAG guidelines validation
-- **Interactive Reports** - HTML/JSON/Markdown report generation
+```bash
+dart pub global activate flutter_quality_lints
+```
 
-## Installation
+Then, in your Flutter project:
 
-Add this to your package's `pubspec.yaml`:
+```bash
+flutter_quality_lints init
+```
+
+`init` adds the plugin to your `analysis_options.yaml` (keeping everything
+else in the file) with the `recommended` preset. Restart the analysis server
+in your IDE and the diagnostics appear as you type. From the terminal:
+
+```bash
+flutter_quality_lints analyze
+```
+
+```text
+lib/features/cart/cart_page.dart
+  17:9   warning  '_search' is created by this State but 'dispose()' is never called on it.  (avoid_undisposed_controllers)
+  32:5   warning  'setState' is called after an 'await' without checking 'mounted'.  (avoid_set_state_after_await)
+  45:11  info     This IconButton has no 'tooltip', so assistive technologies can't describe it.  (require_icon_button_tooltip)
+
+3 issues (2 warnings, 1 infos) in 1 file.
+```
+
+Prefer a project dependency over a global tool? `dart pub add
+dev:flutter_quality_lints` and run it as `dart run flutter_quality_lints`.
+
+> **Use `dart analyze`, not `flutter analyze`.** In our testing with Flutter
+> 3.47.7, `flutter analyze` does not print diagnostics that come from analyzer
+> plugins, while `dart analyze` (which works fine in Flutter projects), the
+> IDEs and this CLI do.
+
+### Manual setup
+
+`init` writes this for you; it is plain `analysis_options.yaml`:
 
 ```yaml
-dev_dependencies:
-  custom_lint: ^0.6.4
-  flutter_quality_lints: ^0.9.1
+plugins:
+  flutter_quality_lints:
+    version: ^1.0.0
+    diagnostics:
+      prefer_media_query_aspect_methods: true
+      prefer_stateless_widgets: true
+      avoid_insecure_http: true
+      # ...one line per opt-in rule you want
 ```
 
-## Configuration
+Rules marked **warning** below are always on once the plugin is listed. The
+rest are opt-in lints: enable them one by one under `diagnostics`, or let a
+preset do it:
 
-### Basic Setup
+| Preset | What it enables |
+| --- | --- |
+| `minimal` | Only the always-on warnings. |
+| `recommended` (default) | Warnings plus the lints with a low false positive rate. |
+| `strict` | Every rule, including the opinionated ones. |
 
-Create or update your `analysis_options.yaml`:
-
-```yaml
-analyzer:
-  plugins:
-    - custom_lint
-
-custom_lint:
-  rules:
-    # Recommended preset (10 rules)
-    - avoid_empty_catch_blocks
-    - avoid_magic_numbers
-    - prefer_early_return
-    - prefer_trailing_commas
-    - avoid_widget_rebuilds
-    - prefer_stateless_widgets
-    - avoid_build_context_across_async
-    - avoid_hardcoded_secrets
-    - enforce_layer_dependencies
-    - prefer_slivers_over_columns
+```bash
+flutter_quality_lints init --preset strict
 ```
 
-### Rule Presets
+Running `init` again never overrides a rule you configured by hand.
 
-Choose from predefined rule sets:
+## Rules
 
-```dart
-// In your custom_lint.yaml or analysis_options.yaml
-import 'package:flutter_quality_lints/flutter_quality_lints.dart';
+Every rule is documented in [doc/rules.md](doc/rules.md) with the reason it
+exists, a bad/good example and how to fix it. The same text is available
+offline with `flutter_quality_lints explain <rule>`.
 
-// Available presets:
-FlutterQualityLints.basicRules        // 5 essential rules
-FlutterQualityLints.recommendedRules  // 10 production-ready rules
-FlutterQualityLints.strictRules       // All 13 rules
-FlutterQualityLints.performanceRules  // 4 performance-focused rules
-FlutterQualityLints.securityRules     // 1 security rule
-```
+<!-- rules:start -->
 
-### Advanced Configuration
+**Flutter lifecycle & performance**
+
+| Rule | Default | Quick fix | Reports |
+| --- | :-: | :-: | --- |
+| [`avoid_set_state_after_await`](doc/rules.md#avoid_set_state_after_await) | warning | yes | setState calls that run after an await without a mounted check. |
+| [`avoid_undisposed_controllers`](doc/rules.md#avoid_undisposed_controllers) | warning | yes | controllers, focus nodes, stream subscriptions and timers created in a State that are never disposed, cancelled or closed. |
+| [`avoid_async_lifecycle_methods`](doc/rules.md#avoid_async_lifecycle_methods) | warning | yes | initState, dispose, didChangeDependencies, didUpdateWidget, deactivate, activate and reassemble overrides marked async. |
+| [`avoid_inline_future_in_builder`](doc/rules.md#avoid_inline_future_in_builder) | warning |  | FutureBuilder/StreamBuilder whose future or stream is created by a call inside the build method. |
+| [`avoid_global_key_in_build`](doc/rules.md#avoid_global_key_in_build) | warning |  | GlobalKey (and subclasses such as `GlobalKey<FormState>`) instances created inside a build method. |
+| [`prefer_media_query_aspect_methods`](doc/rules.md#prefer_media_query_aspect_methods) | opt-in | yes | `MediaQuery.of(context).size` style reads when a dedicated method such as `MediaQuery.sizeOf(context)` exists. |
+| [`prefer_stateless_widgets`](doc/rules.md#prefer_stateless_widgets) | opt-in |  | StatefulWidgets whose State has no fields, lifecycle overrides, mixins or setState calls. |
+| [`avoid_widget_helper_methods`](doc/rules.md#avoid_widget_helper_methods) | opt-in |  | methods of a widget or State (such as `_buildHeader`) that return a widget. |
+| [`prefer_slivers_over_columns`](doc/rules.md#prefer_slivers_over_columns) | opt-in |  | a Column inside a SingleChildScrollView whose children are generated from a collection (for, spread or map). |
+| [`avoid_shrink_wrap_in_lists`](doc/rules.md#avoid_shrink_wrap_in_lists) | opt-in |  | ListView, GridView and other scroll views with shrinkWrap: true. |
+
+**Security**
+
+| Rule | Default | Quick fix | Reports |
+| --- | :-: | :-: | --- |
+| [`avoid_hardcoded_secrets`](doc/rules.md#avoid_hardcoded_secrets) | warning |  | string literals that look like API keys, tokens, private keys or passwords. |
+| [`avoid_logging_sensitive_data`](doc/rules.md#avoid_logging_sensitive_data) | opt-in |  | variables named like credentials (password, token, apiKey, cvv...) passed to print, debugPrint, log or a logger. |
+| [`avoid_insecure_http`](doc/rules.md#avoid_insecure_http) | opt-in | yes | URL literals that use http:// for a host that is not local. |
+
+**Architecture**
+
+| Rule | Default | Quick fix | Reports |
+| --- | :-: | :-: | --- |
+| [`enforce_layer_dependencies`](doc/rules.md#enforce_layer_dependencies) | opt-in |  | imports that break the clean architecture dependency rule: domain must not import data or presentation, and data must not import presentation. |
+| [`avoid_flutter_imports_in_domain`](doc/rules.md#avoid_flutter_imports_in_domain) | opt-in |  | imports of Flutter UI libraries (material, widgets, cupertino, rendering, painting, dart:ui) in files under a domain folder. |
+
+**Accessibility**
+
+| Rule | Default | Quick fix | Reports |
+| --- | :-: | :-: | --- |
+| [`require_icon_button_tooltip`](doc/rules.md#require_icon_button_tooltip) | opt-in |  | IconButton widgets created without a tooltip. |
+| [`require_image_semantic_label`](doc/rules.md#require_image_semantic_label) | opt-in |  | Image widgets that declare neither semanticLabel nor excludeFromSemantics. |
+
+**Maintainability**
+
+| Rule | Default | Quick fix | Reports |
+| --- | :-: | :-: | --- |
+| [`avoid_long_methods`](doc/rules.md#avoid_long_methods) | opt-in |  | function bodies longer than 60 lines (100 for widget build methods, which are mostly a declarative tree). Both limits are configurable. Test files are not checked. |
+| [`avoid_nested_conditionals`](doc/rules.md#avoid_nested_conditionals) | opt-in |  | if statements nested more than 3 levels deep (else-if chains count as one level). The limit is configurable. |
+| [`prefer_early_return`](doc/rules.md#prefer_early_return) | opt-in |  | functions whose body is a single if without else that wraps 3 or more statements (configurable). |
+| [`avoid_magic_numbers`](doc/rules.md#avoid_magic_numbers) | opt-in |  | numeric literals used directly in comparisons and arithmetic. |
+| [`prefer_single_widget_per_file`](doc/rules.md#prefer_single_widget_per_file) | opt-in |  | the second and following public widget classes declared in one file. Private widgets are allowed. |
+
+<!-- rules:end -->
+
+### Thresholds
+
+Rules with a limit read it from a `flutter_quality_lints` section of
+`analysis_options.yaml`. Everything is optional; these are the defaults:
 
 ```yaml
 flutter_quality_lints:
-  # Core Rules Configuration
   avoid_long_methods:
-    max_lines: 50
-    exclude_getters: true
-    exclude_constructors: true
-  
+    max_lines: 60
+    max_build_lines: 100
+  avoid_nested_conditionals:
+    max_depth: 3
+  prefer_early_return:
+    min_statements: 3
   avoid_magic_numbers:
-    allowed_numbers: [0, 1, -1, 2, 10, 100, 1000]
-    ignore_in_tests: true
-  
-  # Performance Rules Configuration
-  prefer_slivers_over_columns:
-    max_children: 10
-    check_scrollable_nesting: true
-  
-  avoid_widget_rebuilds:
-    check_const_usage: true
-    check_inline_functions: true
-  
-  # Architecture Rules Configuration
+    allowed: [0, 1, 2, 10, 100, 1000, 0.5]
+  # Folder names that identify each layer, for enforce_layer_dependencies
+  # and avoid_flutter_imports_in_domain.
   enforce_layer_dependencies:
-    layers:
-      presentation: ["lib/presentation/", "lib/ui/", "lib/pages/"]
-      domain: ["lib/domain/", "lib/entities/", "lib/usecases/"]
-      data: ["lib/data/", "lib/datasources/", "lib/models/"]
-    
-    dependency_rules:
-      presentation: ["domain"]  # Can only depend on domain
-      domain: []                # Pure - no dependencies
-      data: ["domain"]          # Can only depend on domain
-  
-  # Security Rules Configuration
-  avoid_hardcoded_secrets:
-    min_secret_length: 10
-    ignore_test_files: true
-    check_patterns:
-      - api_keys
-      - jwt_tokens
-      - oauth_tokens
+    presentation: [presentation, ui]
+    domain: [domain]
+    data: [data, infrastructure]
 ```
 
-## CLI Tool Usage
+Restart the analysis server after changing it.
 
-The Flutter Quality Lints CLI provides advanced analysis capabilities:
+### Suppressing a finding
 
-### Installation
-
-```bash
-# Add to pubspec.yaml
-dependencies:
-  flutter_quality_lints: ^0.9.1
-
-# Make CLI executable
-chmod +x bin/flutter_quality_lints.dart
-```
-
-### Commands
-
-#### Comprehensive Analysis
-```bash
-dart bin/flutter_quality_lints.dart analyze [target_directory]
-
-# Example output:
-# Running Flutter Quality Analysis on: lib
-# Analysis Results:
-# Files analyzed: 25
-# Issues found: 12
-# Critical: 2
-# Warning: 7
-# Info: 3
-# Quality Score: 9.5/10.0
-```
-
-#### Performance Analysis
-```bash
-dart bin/flutter_quality_lints.dart performance [target_directory]
-
-# Features:
-# Widget Tree Complexity Analysis
-# Memory Leak Detection
-# Unnecessary Rebuild Detection
-# Performance Score Calculation
-```
-
-#### Optimization Suggestions
-```bash
-dart bin/flutter_quality_lints.dart optimize [target_directory]
-
-# Provides:
-# Widget Optimizations
-# State Management Improvements
-# Build Context Safety Recommendations
-```
-
-#### Security Scanning
-```bash
-dart bin/flutter_quality_lints.dart security [target_directory]
-
-# Detects:
-# Hardcoded Secrets (API keys, passwords)
-# Input Validation Issues
-# Insecure Network Connections
-```
-
-#### Accessibility Compliance
-```bash
-dart bin/flutter_quality_lints.dart accessibility [target_directory]
-
-# Validates:
-# WCAG AA Compliance
-# Semantic Labels
-# Color Contrast Ratios
-# Focus Management
-```
-
-#### Report Generation
-```bash
-dart bin/flutter_quality_lints.dart report [html|json|markdown]
-
-# Generates:
-# Comprehensive Quality Reports
-# Trend Analysis Charts
-# Interactive Navigation
-# Export to PDF (HTML format)
-```
-
-#### Auto-Fix Engine
-```bash
-# Preview fixes without applying them
-dart bin/flutter_quality_lints.dart fix [target_directory] --dry-run
-
-# Apply automatic fixes
-dart bin/flutter_quality_lints.dart fix [target_directory]
-
-# Auto-fixes include:
-# - Add const to widget constructors
-# - Add trailing commas
-# - Convert to StatelessWidget
-# - Add mounted checks after async
-# - Simplify nested conditionals
-# - Extract magic numbers to constants
-```
-
-## Rule Details
-
-### Core Quality Rules
-
-#### avoid_magic_numbers
 ```dart
-// Bad
-Container(width: 250, height: 150);
+// ignore: flutter_quality_lints/avoid_hardcoded_secrets
+const publishableKey = 'pk_live_...'; // public by design
 
-// Good
-class Constants {
-  static const double cardWidth = 250;
-  static const double cardHeight = 150;
-}
-Container(width: Constants.cardWidth, height: Constants.cardHeight);
+// ignore_for_file: flutter_quality_lints/avoid_magic_numbers
 ```
 
-#### prefer_early_return
-```dart
-// Bad
-String processUser(User? user) {
-  if (user != null) {
-    if (user.isActive) {
-      return user.name;
-    } else {
-      return 'Inactive user';
-    }
-  } else {
-    return 'No user';
-  }
-}
+## Adopting it in an existing project
 
-// Good
-String processUser(User? user) {
-  if (user == null) return 'No user';
-  if (!user.isActive) return 'Inactive user';
-  return user.name;
-}
+Turning on a linter in a codebase that has never had it produces hundreds of
+findings, and nobody fixes hundreds of findings. Record the current state as a
+baseline instead:
+
+```bash
+flutter_quality_lints analyze --update-baseline
 ```
 
-### Performance Rules
+This writes `flutter_quality_lints_baseline.json`. Commit it. From then on
+`analyze` hides those findings and reports only new ones, so the code stops
+getting worse today and the old findings can be fixed at your own pace
+(`--no-baseline` lists them). A finding is matched by file, rule and the text
+of its line, not by line number, so editing other parts of a file does not
+bring it back.
 
-#### prefer_slivers_over_columns
-```dart
-// Bad - Performance issue with many children
-Column(
-  children: List.generate(1000, (index) => Text('Item $index')),
-)
+To look only at the files you touched:
 
-// Good - Efficient scrolling
-CustomScrollView(
-  slivers: [
-    SliverList(
-      delegate: SliverChildBuilderDelegate(
-        (context, index) => Text('Item $index'),
-        childCount: 1000,
-      ),
-    ),
-  ],
-)
+```bash
+flutter_quality_lints analyze --changed              # uncommitted work
+flutter_quality_lints analyze --changed --base main  # everything on this branch
 ```
 
-#### avoid_build_context_across_async
-```dart
-// Bad - Context used after async operation
-Future<void> deleteItem() async {
-  await apiService.deleteItem();
-  Navigator.of(context).pop(); // Dangerous!
-}
+The baseline only affects this CLI. The IDE and `dart analyze` always show
+every diagnostic.
 
-// Good - Check if mounted
-Future<void> deleteItem() async {
-  await apiService.deleteItem();
-  if (mounted) {
-    Navigator.of(context).pop();
-  }
-}
+## Try it
+
+[`example/`](example) is a small shop app that triggers every rule, with a
+guide to try the quick fixes, the thresholds, the baseline and the agent
+workflow on it.
+
+## Using it with an AI coding agent
+
+Linters and coding agents are a good match: the analyzer is deterministic and
+never misses a pattern it knows; the agent can do the refactor a quick fix
+can't (extract a widget, invert a dependency, move a secret out of the code).
+What the agent lacks is your project's standards and a definition of a
+*correct* fix. This package gives it both.
+
+```bash
+flutter_quality_lints agent
 ```
 
-### Security Rules
+writes an Agent Skill to
+`.claude/skills/flutter-quality-lints/`:
 
-#### avoid_hardcoded_secrets
-```dart
-// Bad
-const String apiKey = 'sk_live_abcd1234567890';
+- `SKILL.md` — when to run the analysis, the fix-verify loop, and the ground
+  rules (fix the cause, no blanket `// ignore`, never "fix" a leaked secret by
+  moving it, report what was left alone).
+- `rules.md` — every rule with rationale, example and fix recipe.
 
-// Good
-final String apiKey = Platform.environment['API_KEY'] ?? '';
+Commit the folder. From then on, when you ask your agent to build a feature or
+to "clean up this screen", it runs the analysis on the code it touched and
+fixes the findings before telling you it's done.
+
+| Option | Use it for |
+| --- | --- |
+| `--target skill` (default) | Agents that load skills on demand, such as Claude Code. |
+| `--target agents-md` | Adds a section to `AGENTS.md`, the instructions file read by Codex, Cursor, Gemini CLI, Copilot and others. Existing content is kept. |
+| `--target all` | Both. |
+| `--skills-dir <dir>` | Agents that look for skills somewhere else, e.g. `.agents/skills`. |
+
+### The JSON report
+
+The agent (or your own script) gets everything it needs in one call:
+
+```bash
+flutter_quality_lints analyze --format json lib/features/cart
 ```
 
-### Architecture Rules
-
-#### enforce_layer_dependencies
-```dart
-// Bad - Presentation layer importing data layer
-import '../data/user_repository_impl.dart'; // In presentation layer
-
-// Good - Presentation layer importing domain layer
-import '../domain/repositories/user_repository.dart'; // In presentation layer
-```
-
-## Quality Metrics
-
-The package provides comprehensive quality scoring:
-
-- **Quality Score**: Overall code health (0-10.0)
-- **Performance Score**: Widget and rendering efficiency
-- **Security Score**: Vulnerability assessment
-- **Accessibility Score**: WCAG compliance level
-
-### Scoring Algorithm
-```
-Quality Score = 10.0 - (Critical Issues × 2.0 + Warnings × 1.0 + Info × 0.5) / Files Analyzed
-```
-
-## Integration Examples
-
-### CI/CD Integration
-```yaml
-# .github/workflows/quality_check.yml
-- name: Run Quality Analysis
-  run: |
-    dart bin/flutter_quality_lints.dart analyze lib
-    dart bin/flutter_quality_lints.dart security lib
-    dart bin/flutter_quality_lints.dart report json > quality_report.json
-```
-
-### VS Code Integration
 ```json
 {
-  "dart.customLintRules": ["flutter_quality_lints"],
-  "dart.showIgnoreQuickFixes": true
+  "summary": { "total": 1, "warnings": 1, "infos": 0, "files": 1,
+               "byRule": { "avoid_set_state_after_await": 1 } },
+  "findings": [
+    {
+      "rule": "avoid_set_state_after_await",
+      "category": "flutter",
+      "severity": "warning",
+      "file": "lib/features/cart/cart_page.dart",
+      "line": 32, "column": 5,
+      "message": "'setState' is called after an 'await' without checking 'mounted'.",
+      "hasQuickFix": true
+    }
+  ],
+  "rules": {
+    "avoid_set_state_after_await": {
+      "rationale": "While the future is pending the user can leave the screen...",
+      "howToFix": "Insert `if (!mounted) return;` on the line right before the setState call...",
+      "bad": "...", "good": "..."
+    }
+  }
 }
 ```
 
-### Pre-commit Hook
-```bash
-#!/bin/sh
-dart bin/flutter_quality_lints.dart analyze lib
-if [ $? -ne 0 ]; then
-  echo "Quality check failed. Please fix issues before committing."
-  exit 1
-fi
+`rules` only contains the rules that were violated, so the report stays small.
+
+## CLI reference
+
+| Command | What it does |
+| --- | --- |
+| `init [--preset minimal\|recommended\|strict]` | Enables the plugin in `analysis_options.yaml`. |
+| `analyze [paths]` | Runs `dart analyze` and reports the findings of the plugin. Exits with 1 when there are findings at or above `--fail-on`. |
+| &nbsp;&nbsp;`--format text\|json\|markdown` | Output format. |
+| &nbsp;&nbsp;`--fail-on info\|warning\|error\|never` | Lowest severity that fails the run. Default: `warning`. |
+| &nbsp;&nbsp;`--rule <name>` | Only report this rule. Repeatable. |
+| &nbsp;&nbsp;`--changed [--base <ref>]` | Only analyze the Dart files that changed in git since `--base` (default `HEAD`). |
+| &nbsp;&nbsp;`--update-baseline` | Record the current findings in the baseline file. |
+| &nbsp;&nbsp;`--no-baseline`, `--baseline-file <path>` | Ignore the baseline, or use another file. |
+| &nbsp;&nbsp;`--all` | Include the diagnostics of the Dart analyzer and other lint packages. |
+| `rules [--format text\|json\|markdown]` | Lists the rules. |
+| `explain <rule>` | Prints the documentation of a rule. |
+| `agent [--target skill\|agents-md\|all]` | Generates the instructions for AI agents. |
+
+### CI
+
+```yaml
+# .github/workflows/quality.yml
+- uses: subosito/flutter-action@v2
+- run: flutter pub get
+- run: dart pub global activate flutter_quality_lints
+- run: flutter_quality_lints analyze --fail-on warning
 ```
 
-## Advanced Features
+With a committed baseline this fails only on new findings. Use
+`--format markdown` to post the report as a pull request comment.
 
-### Native Analysis Options Integration
-Full integration with Dart's built-in analyzer for comprehensive coverage.
+## Migrating from 0.9.x
 
-### Auto-fix Engine
-Many rules support automatic fixes for common patterns.
+1.0.0 is a rewrite. Versions up to 0.9.1 were built on `custom_lint`, and due
+to a bug in the base visitor the rules never reported anything; the CLI
+printed sample output instead of analyzing your code. Both are fixed by this
+release, which means the package now produces real diagnostics.
 
-### Performance Profiling
-Deep analysis of widget trees and rebuild patterns.
+1. Remove `custom_lint` from `dev_dependencies` and the `custom_lint:` and
+   `analyzer: plugins:` entries that referenced this package.
+2. Run `flutter_quality_lints init`.
 
-### Security Scanning
-Enterprise-grade secret detection with pattern matching.
+| 0.9.x | 1.0.0 |
+| --- | --- |
+| `avoid_empty_catch_blocks` | Removed. Use the official `empty_catches`. |
+| `avoid_build_context_across_async` | Removed. Use the official `use_build_context_synchronously`; `avoid_set_state_after_await` covers the `setState` case it misses. |
+| `prefer_trailing_commas` | Removed. `dart format` manages trailing commas since Dart 3.7. |
+| `avoid_widget_rebuilds` | Replaced by `avoid_widget_helper_methods`, `avoid_inline_future_in_builder` and `avoid_global_key_in_build`. |
+| `FlutterQualityLints.*Rules`, `LintRule` | Replaced by `allRules`, `allRuleDocs` and `Preset`. |
+| `AutoFixEngine` and the `fix` command | Removed (text based edits were unsafe). Use the IDE quick fixes or your agent. |
+| `performance`, `security`, `accessibility`, `optimize`, `report` commands | Replaced by `analyze`, which reports real findings of every category. |
 
-### Accessibility Validation
-WCAG 2.1 AA compliance checking with actionable recommendations.
+`package:flutter_quality_lints/official_lints.yaml` is an optional include
+that turns on the official lints mentioned above.
+
+## Limitations
+
+- The rules look at one class or file at a time. `avoid_undisposed_controllers`
+  accepts any `dispose`/`cancel`/`close` call on the field anywhere in the
+  class and does not follow controllers stored in collections;
+  `avoid_set_state_after_await` does not reason about branches.
+- `avoid_hardcoded_secrets` and `avoid_logging_sensitive_data` are heuristics
+  based on names and well-known formats. They complement, and do not replace,
+  a secret scanner in CI.
+- `enforce_layer_dependencies` recognizes layers by folder name
+  (configurable), not by what the code does.
+- The detection was tuned on about 1,000 files of real Flutter code (the
+  Flutter API samples and galleries and several pub packages). Expect some
+  false positives on code styles it has not seen; please report them.
 
 ## Contributing
 
-We welcome contributions! Please see our [Contributing Guide](CONTRIBUTING.md) for details.
-
-### Development Setup
 ```bash
-git clone https://github.com/dvillegastech/flutter_quality_lints.git
-cd flutter_quality_lints
 dart pub get
 dart test
 ```
 
+To add a rule: create `lib/src/rules/<name>.dart` with the `AnalysisRule` and
+its `RuleDoc`, register it in `lib/src/catalog.dart`, add
+`test/rules/<name>_test.dart`, and run `dart run tool/generate_docs.dart`.
+
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Links
-
-- [Documentation](https://pub.dev/packages/flutter_quality_lints)
-- [Issue Tracker](https://github.com/dvillegastech/flutter_quality_lints/issues)
-- [Changelog](CHANGELOG.md)
-
----
-
-**Made with by [David Villegas](https://github.com/dvillegastech)**
+MIT. See [LICENSE](LICENSE).

@@ -1,189 +1,126 @@
+import 'package:analyzer/analysis_rule/analysis_rule.dart';
+import 'package:analyzer/analysis_rule/rule_context.dart';
+import 'package:analyzer/analysis_rule/rule_visitor_registry.dart';
 import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
+import 'package:analyzer/error/error.dart';
 
-import 'base_lint_rule.dart';
+import '../rule_doc.dart';
+import '../utils/flutter_types.dart';
 
-/// A lint rule that suggests using StatelessWidget when possible
-class PreferStatelessWidgets extends LintRule {
-  const PreferStatelessWidgets();
+/// Reports `State` classes that hold no state at all.
+class PreferStatelessWidgets extends AnalysisRule {
+  PreferStatelessWidgets() : super(name: doc.name, description: doc.summary);
+
+  static const LintCode code = LintCode(
+    'prefer_stateless_widgets',
+    "'{0}' has no fields, lifecycle overrides, mixins, 'setState' calls or "
+        "'mounted' checks.",
+    correctionMessage: 'Try converting the widget to a StatelessWidget.',
+  );
+
+  static const RuleDoc doc = RuleDoc(
+    name: 'prefer_stateless_widgets',
+    category: RuleCategory.flutter,
+    summary:
+        'Reports StatefulWidgets whose State has no fields, lifecycle '
+        'overrides, mixins or setState calls.',
+    rationale:
+        'A StatefulWidget without state costs an extra class and an extra '
+        'element to maintain, and tells the reader the widget changes over '
+        'time when it does not. Code generators and AI assistants tend to '
+        'scaffold StatefulWidget by default.',
+    bad: '''
+class Greeting extends StatefulWidget {
+  const Greeting({super.key});
 
   @override
-  String get ruleName => 'prefer_stateless_widgets';
+  State<Greeting> createState() => _GreetingState();
+}
+
+class _GreetingState extends State<Greeting> {
+  @override
+  Widget build(BuildContext context) => const Text('Hello');
+}''',
+    good: '''
+class Greeting extends StatelessWidget {
+  const Greeting({super.key});
 
   @override
-  String get message => 'Consider using StatelessWidget instead of StatefulWidget when no mutable state is needed.';
+  Widget build(BuildContext context) => const Text('Hello');
+}''',
+    howToFix:
+        'Change the widget to extend StatelessWidget, move the `build` '
+        'method from the State class into the widget, replace every '
+        '`widget.foo` reference with `foo`, then delete `createState` and '
+        'the State class. Other methods of the State move to the widget '
+        'too; a StatelessWidget has no `context` field, so pass the '
+        'BuildContext to them as a parameter.',
+  );
 
   @override
-  String get description => 'Suggests using StatelessWidget for better performance when the widget does not need to maintain mutable state.';
+  LintCode get diagnosticCode => code;
 
   @override
-  bool shouldReport(AstNode node) {
-    if (node is ClassDeclaration) {
-      return _isUnnecessaryStatefulWidget(node);
-    }
-    return false;
+  void registerNodeProcessors(
+    RuleVisitorRegistry registry,
+    RuleContext context,
+  ) {
+    registry.addClassDeclaration(this, _Visitor(this));
   }
+}
 
-  bool _isUnnecessaryStatefulWidget(ClassDeclaration classDecl) {
-    // Check if class extends StatefulWidget
-    if (!_extendsStatefulWidget(classDecl)) {
-      return false;
-    }
-    
-    // Find the corresponding State class
-    final stateClass = _findStateClass(classDecl);
-    if (stateClass == null) {
-      return false;
-    }
-    
-    // Analyze if the State class actually uses mutable state
-    return !_usesMutableState(stateClass);
-  }
+class _Visitor extends SimpleAstVisitor<void> {
+  _Visitor(this.rule);
 
-  bool _extendsStatefulWidget(ClassDeclaration classDecl) {
-    final extendsClause = classDecl.extendsClause;
-    if (extendsClause != null) {
-      return extendsClause.superclass.name2.toString() == 'StatefulWidget';
-    }
-    return false;
-  }
+  static const _lifecycleMethods = {
+    'initState',
+    'dispose',
+    'didChangeDependencies',
+    'didUpdateWidget',
+    'deactivate',
+    'activate',
+    'reassemble',
+  };
 
-  ClassDeclaration? _findStateClass(ClassDeclaration widgetClass) {
-    // Look for State class in the same compilation unit
-    final compilationUnit = _getCompilationUnit(widgetClass);
-    if (compilationUnit == null) return null;
-    
-    final widgetName = widgetClass.name.lexeme;
-    final expectedStateName = '${widgetName}State';
-    final alternativeStateName = '_${widgetName}State';
-    
-    for (final declaration in compilationUnit.declarations) {
-      if (declaration is ClassDeclaration) {
-        final className = declaration.name.lexeme;
-        if (className == expectedStateName || className == alternativeStateName) {
-          return declaration;
-        }
+  final AnalysisRule rule;
+
+  @override
+  void visitClassDeclaration(ClassDeclaration node) {
+    if (!node.isFlutterState) return;
+    if (node.abstractKeyword != null) return;
+    if (node.withClause != null) return;
+
+    for (final member in node.body.members) {
+      if (member is FieldDeclaration && !member.isStatic) return;
+      if (member is MethodDeclaration &&
+          _lifecycleMethods.contains(member.name.lexeme)) {
+        return;
       }
     }
-    
-    return null;
+
+    final finder = _SetStateFinder();
+    node.body.visitChildren(finder);
+    if (finder.found) return;
+
+    final name = node.namePart.typeName;
+    rule.reportAtToken(name, arguments: [name.lexeme]);
+  }
+}
+
+class _SetStateFinder extends RecursiveAstVisitor<void> {
+  bool found = false;
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == 'setState') found = true;
+    super.visitMethodInvocation(node);
   }
 
-  bool _usesMutableState(ClassDeclaration stateClass) {
-    // Check for state indicators
-    for (final member in stateClass.members) {
-      // Check for setState calls
-      if (_containsSetStateCall(member)) {
-        return true;
-      }
-      
-      // Check for mutable instance variables
-      if (_hasMutableInstanceVariables(member)) {
-        return true;
-      }
-      
-      // Check for lifecycle methods that suggest state management
-      if (_hasStateLifecycleMethods(member)) {
-        return true;
-      }
-      
-      // Check for controllers or animation controllers
-      if (_hasControllers(member)) {
-        return true;
-      }
-    }
-    
-    return false;
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    // `onPressed: setState` style tear-offs, and `mounted` checks, which only
+    // a State can make.
+    if (node.name == 'setState' || node.name == 'mounted') found = true;
   }
-
-  bool _containsSetStateCall(ClassMember member) {
-    if (member is MethodDeclaration) {
-      final body = member.body;
-      return _searchForMethodCall(body, 'setState');
-    }
-    return false;
-  }
-
-  bool _hasMutableInstanceVariables(ClassMember member) {
-    if (member is FieldDeclaration) {
-      final fields = member.fields;
-      
-      // Check if field is not final and not const
-      if (!fields.isFinal && !fields.isConst) {
-        // Check if it's not just a controller declaration
-        for (final variable in fields.variables) {
-          final initializer = variable.initializer;
-          if (initializer == null) {
-            return true; // Uninitialized mutable field
-          }
-        }
-      }
-    }
-    return false;
-  }
-
-  bool _hasStateLifecycleMethods(ClassMember member) {
-    if (member is MethodDeclaration) {
-      const lifecycleMethods = {
-        'initState', 'dispose', 'didUpdateWidget', 
-        'didChangeDependencies', 'deactivate'
-      };
-      
-      return lifecycleMethods.contains(member.name.lexeme);
-    }
-    return false;
-  }
-
-  bool _hasControllers(ClassMember member) {
-    if (member is FieldDeclaration) {
-      final fieldType = member.fields.type?.toString() ?? '';
-      
-      const controllerTypes = {
-        'AnimationController', 'TextEditingController',
-        'ScrollController', 'PageController', 'TabController'
-      };
-      
-      return controllerTypes.any((type) => fieldType.contains(type));
-    }
-    return false;
-  }
-
-  bool _searchForMethodCall(FunctionBody? body, String methodName) {
-    if (body is BlockFunctionBody) {
-      for (final statement in body.block.statements) {
-        if (_statementContainsMethodCall(statement, methodName)) {
-          return true;
-        }
-      }
-    } else if (body is ExpressionFunctionBody) {
-      return _expressionContainsMethodCall(body.expression, methodName);
-    }
-    return false;
-  }
-
-  bool _statementContainsMethodCall(Statement statement, String methodName) {
-    if (statement is ExpressionStatement) {
-      return _expressionContainsMethodCall(statement.expression, methodName);
-    }
-    // Could add more statement types as needed
-    return false;
-  }
-
-  bool _expressionContainsMethodCall(Expression expression, String methodName) {
-    if (expression is MethodInvocation) {
-      return expression.methodName.name == methodName;
-    }
-    // Could add recursive checking for nested expressions
-    return false;
-  }
-
-  CompilationUnit? _getCompilationUnit(AstNode node) {
-    AstNode? current = node;
-    while (current != null) {
-      if (current is CompilationUnit) {
-        return current;
-      }
-      current = current.parent;
-    }
-    return null;
-  }
-} 
+}

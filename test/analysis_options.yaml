@@ -1,0 +1,6 @@
+include: ../analysis_options.yaml
+
+linter:
+  rules:
+    # Reflective tests are discovered by their `test_` prefix.
+    non_constant_identifier_names: false

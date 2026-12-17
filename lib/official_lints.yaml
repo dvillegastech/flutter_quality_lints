@@ -1,0 +1,31 @@
+# Official Dart and Flutter lints that complement flutter_quality_lints.
+#
+# These cover what earlier versions of this package tried to do with rules of
+# its own (see the migration table in the README). Use it together with your
+# usual lint set, for example:
+#
+#   include:
+#     - package:flutter_lints/flutter.yaml
+#     - package:flutter_quality_lints/official_lints.yaml
+#
+# The package has to be in dev_dependencies for the include to resolve.
+linter:
+  rules:
+    # Replaces avoid_empty_catch_blocks.
+    - empty_catches
+    # Replaces avoid_build_context_across_async.
+    - use_build_context_synchronously
+    # Replace prefer_const_widgets.
+    - prefer_const_constructors
+    - prefer_const_literals_to_create_immutables
+    # Complement the lifecycle and security rules of the plugin.
+    - cancel_subscriptions
+    - close_sinks
+    - unawaited_futures
+    - avoid_print
+    # Complement the widget rules of the plugin.
+    - avoid_unnecessary_containers
+    - sized_box_for_whitespace
+    - use_colored_box
+    - use_decorated_box
+    - use_key_in_widget_constructors

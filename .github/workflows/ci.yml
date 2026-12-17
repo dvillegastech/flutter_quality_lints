@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Test (Dart ${{ matrix.sdk }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported SDK and the current one.
+        sdk: ['3.10', stable]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ matrix.sdk }}
+      - run: dart pub get
+      # The formatter output changes between SDKs; check it on one only.
+      - if: matrix.sdk == 'stable'
+        run: dart format --output=none --set-exit-if-changed lib bin test tool
+      - run: dart analyze --fatal-infos
+      - run: dart test
+
+  example:
+    name: Example app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: dart pub get
+      - run: flutter pub get
+        working-directory: example
+      # Fails when a rule stops reporting in the playground app.
+      - run: dart run tool/verify_example.dart
+      - run: flutter test
+        working-directory: example
