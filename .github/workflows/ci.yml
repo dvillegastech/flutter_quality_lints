@@ -13,17 +13,19 @@ jobs:
       fail-fast: false
       matrix:
         # The oldest supported SDK and the current one.
-        sdk: ['3.10', stable]
+        sdk: ['3.11', stable]
     steps:
       - uses: actions/checkout@v4
       - uses: dart-lang/setup-dart@v1
         with:
           sdk: ${{ matrix.sdk }}
-      - run: dart pub get
+      # The example is a Flutter app: it can't be resolved without Flutter.
+      - run: dart pub get --no-example
       # The formatter output changes between SDKs; check it on one only.
       - if: matrix.sdk == 'stable'
         run: dart format --output=none --set-exit-if-changed lib bin test tool
-      - run: dart analyze --fatal-infos
+      # Info-level lints differ between SDK releases; they only fail on stable.
+      - run: dart analyze ${{ matrix.sdk == 'stable' && '--fatal-infos' || '' }}
       - run: dart test
 
   example:

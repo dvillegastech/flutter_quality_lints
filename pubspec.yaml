@@ -9,7 +9,7 @@ repository: https://github.com/dvillegastech/flutter_quality_lints
 issue_tracker: https://github.com/dvillegastech/flutter_quality_lints/issues
 
 environment:
-  sdk: ^3.10.0
+  sdk: ^3.11.0
 
 dependencies:
   analysis_server_plugin: ^0.3.15
